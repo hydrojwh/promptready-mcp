@@ -274,12 +274,39 @@ section; the tools keep working as before.
 - Only use the official package linked from https://promptready.space
 - Vulnerability reports: see [SECURITY.md](SECURITY.md)
 
+## Network access and credentials
+
+What this client talks to, so you can review it before installing:
+
+- **Network**: HTTPS requests to the PromptReady API at `https://promptready.space`
+  (override with `PROMPTREADY_BASE_URL`, or the base URL saved at login — if you set
+  one, all API traffic, credentials included, goes to that host instead). When a
+  conversion finishes, the Markdown result may be fetched from a short-lived signed
+  download URL that the API returns (served from PromptReady's Cloudflare R2
+  storage); that request carries no credentials. There is no telemetry and no other
+  third-party host. During browser login a short-lived listener binds to `127.0.0.1`
+  only, to receive the sign-in callback; your browser, not this client, talks to the
+  sign-in provider.
+- **Files read**: the PDF/CSV paths you pass to `convert_pdf`, plus this client's own
+  config under `~/.config/promptready/` (credentials and convert defaults).
+- **Files written**: the Markdown results you ask to save; the credentials file
+  `~/.config/promptready/credentials.json` (mode 600; override the path with
+  `PROMPTREADY_CREDENTIALS_PATH`); and your convert defaults in
+  `~/.config/promptready/settings.json` when you change settings (mode 600; override
+  with `PROMPTREADY_SETTINGS_PATH`). Nothing else is left on disk.
+- **Credentials**: your own PromptReady account session, created by
+  `promptready-mcp-login` (browser or email) or supplied through
+  `PROMPTREADY_ACCESS_TOKEN` / `PROMPTREADY_REFRESH_TOKEN`. The client sends it only
+  to the PromptReady API, never to the signed download URL.
+
 ## Service terms
 
 Using the cloud API is subject to the
 [Terms of Service](https://promptready.space/legal/terms-of-service.en.md) and
 [Privacy Policy](https://promptready.space/legal/privacy-policy.en.md).
-This MIT-licensed client does not grant free unlimited conversion.
+This MIT-licensed client does not grant free unlimited conversion. The license
+covers this client's source code only; use of the PromptReady cloud service
+(https://promptready.space) remains subject to its Terms of Service and Privacy Policy.
 
 ## Smoke test (no account)
 

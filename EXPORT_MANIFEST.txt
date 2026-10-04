@@ -1,7 +1,9 @@
-export_utc=2026-10-02T050612Z
+export_utc=2026-10-04T143349Z
 source=PromptReady/mcp
 excluded=docs/history,.venv,*.egg-info,STATUS.md,OPEN_SOURCE_*,PUSH_LOG,PRE_PUSH,internal
 files:
+./.claude-plugin/icon.png
+./.claude-plugin/plugin.json
 ./.gitignore
 ./EXPORT_MANIFEST.txt
 ./LICENSE
