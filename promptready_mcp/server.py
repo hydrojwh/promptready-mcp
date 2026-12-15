@@ -29,7 +29,20 @@ from .prompts import register_prompts
 
 logger = logging.getLogger("promptready_mcp")
 
-mcp = FastMCP("promptready")
+# Server-level guidance MCP clients receive at initialize (0.4.1): without
+# it hosts never learn the login flow — auth-needing tools answer with the
+# local "Not logged in" error until the user logs in.
+mcp = FastMCP(
+    "promptready",
+    instructions=(
+        "PromptReady MCP converts local PDF/CSV files to Markdown via the "
+        "PromptReady cloud service (same account and credits as the web app). "
+        "A one-time login is needed per machine. If any tool returns "
+        "'Not logged in', call the login tool. If login returns pending=true "
+        "with an auth_url, show that URL to the user, ask them to open it in "
+        "a browser and sign in, then call login again to confirm and finish."
+    ),
+)
 
 # Human entry points: /promptready:<name> in MCP hosts (0.3.7).
 register_prompts(mcp)
@@ -57,55 +70,28 @@ USAGE_SCAN_MAX_ROWS = 400
 # terminal keeps a directly-passed refund id from polling for the full timeout.
 USAGE_TERMINAL_STATUSES = ("completed", "failed", "cancelled", "refunded")
 
-# Match static/js/workspace-utils.js ENGINE_DISPLAY_NAMES + buildMarkdownDownloadFilename.
-# 별칭 집합은 백엔드 app/services/pdf_utils.py:normalize_engine 과 같아야 한다.
-ENGINE_DISPLAY_NAMES = {
-    "paddle": "PaddleOCR-VL-1.6",
-    "deepseek_ocr": "DeepSeek-OCR",
-    "glm_ocr": "GLM-OCR",
-}
 
-
-_ENGINE_ALIASES = {
-    "glm_ocr": "glm_ocr", "glmocr": "glm_ocr",
-    "deepseek_ocr": "deepseek_ocr", "deepseek": "deepseek_ocr",
-    "deepseekocr": "deepseek_ocr", "deepseek_ocr_3b": "deepseek_ocr",
-    # 내부 키는 `paddle` 를 유지한다 — 1.5 시절 이름이지만 usage_logs·환경변수에 퍼져 있다.
-    "paddle": "paddle",
-    "paddle_vl16": "paddle", "paddle_vl_1_6": "paddle", "paddle_vl_1.6": "paddle",
-    "paddleocr_vl16": "paddle", "paddleocr_vl_1_6": "paddle", "paddleocr_vl_1.6": "paddle",
-    "paddle_vl_1_5": "paddle", "paddleocr_vl15": "paddle",
-    "paddleocr_vl_1_5": "paddle", "paddleocr_vl_1.5": "paddle", "vl15": "paddle",
-    # 은퇴한 구형 슬롯 — 후속 버전으로 흡수한다.
-    "paddle": "paddle", "paddleocr_vl": "paddle", "paddleocrvl": "paddle",
-}
-
-
-def resolve_engine_alias(raw: Optional[str]) -> Optional[str]:
-    """별칭을 정식 키로. 아는 이름이 아니면 None — 오타를 조용히 삼키지 않는다."""
-    if not raw or not isinstance(raw, str):
-        return None
-    return _ENGINE_ALIASES.get(raw.strip().lower().replace("-", "_").replace(" ", "_"))
-
-
-def _normalize_engine(raw: Optional[str]) -> str:
-    """표시·파일명용. 모르는 값이면 기본 엔진으로 떨어진다."""
-    return resolve_engine_alias(raw) or "paddle"
-
-
-def build_markdown_download_filename(
-    filename: Optional[str],
-    engine_used: Optional[str] = None,
-) -> str:
-    """Same naming as web: `{base}_{PaddleOCR-VL}.md` (CSV → `_converted.md`)."""
+def build_markdown_download_filename(filename: Optional[str]) -> str:
+    """Use the web app's PDF and CSV suffixes."""
     safe = filename or "document.pdf"
     lower = safe.lower()
     base = Path(safe).stem
     if lower.endswith(".csv"):
         return f"{base}_converted.md"
-    engine = _normalize_engine(engine_used)
-    label = ENGINE_DISPLAY_NAMES.get(engine, ENGINE_DISPLAY_NAMES["paddle"])
-    return f"{base}_{label}.md"
+    return f"{base}_ocr.md"
+
+
+def _public_fields(value: Any) -> Any:
+    """Status responses can include nested result and options metadata."""
+    if isinstance(value, dict):
+        return {
+            k: _public_fields(v) for k, v in value.items()
+            if k not in {"engine", "engine_used", "engine_version", "model", "model_name",
+                         "model_version", "ocr_model", "ocr_version", "ocr_model_version"}
+        }
+    if isinstance(value, list):
+        return [_public_fields(item) for item in value]
+    return value
 
 
 def _err(
@@ -121,11 +107,25 @@ def _err(
     if body:
         payload["body"] = body
     payload.update(extra)
-    return json.dumps(payload, ensure_ascii=False)
+    return json.dumps(_public_fields(payload), ensure_ascii=False)
 
 
 def _ok(**fields: Any) -> str:
-    return json.dumps({"ok": True, **fields}, ensure_ascii=False)
+    return json.dumps({"ok": True, **_public_fields(fields)}, ensure_ascii=False)
+
+
+def _login_hint() -> str:
+    """Terminal login guidance for tool results (0.4.1).
+
+    uvx/plugin installs never put the promptready-mcp-login console script
+    on PATH, so every user-visible hint names both invocation forms; the
+    first recommendation stays "call the login tool".
+    """
+    return (
+        "If the browser flow keeps failing, call login again, or from a "
+        "terminal: uvx --from promptready-mcp promptready-mcp-login "
+        "(uvx/plugin installs) or promptready-mcp-login (pip installs)."
+    )
 
 
 def _persist_refreshed_tokens(tokens: Dict[str, str]) -> None:
@@ -167,7 +167,9 @@ async def _with_auth_retry(coro_factory):
     settings = load_settings()
     if not settings.access_token:
         raise PromptReadyAPIError(
-            "Not logged in. Call the login tool or run: promptready-mcp-login"
+            "Not logged in. Call the login tool, or from a terminal: "
+            "uvx --from promptready-mcp promptready-mcp-login "
+            "(uvx/plugin installs) or promptready-mcp-login (pip installs)"
         )
 
     async def _call(token: str):
@@ -190,7 +192,9 @@ async def _with_auth_retry(coro_factory):
             # empirically; pre-clearing before `raise err` does not stick).
             err = PromptReadyAPIError(
                 "Session expired: token refresh failed. Log in again — "
-                "call the login tool or run: promptready-mcp-login"
+                "call the login tool, or from a terminal: "
+                "uvx --from promptready-mcp promptready-mcp-login "
+                "(uvx/plugin installs) or promptready-mcp-login (pip installs)"
             )
             try:
                 raise err from None
@@ -360,7 +364,7 @@ async def _download_by_log_id(
     out_dir = Path(output_dir).expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
     name = row.get("file_name") or "document.pdf"
-    dest = out_dir / build_markdown_download_filename(name, row.get("engine_used"))
+    dest = out_dir / build_markdown_download_filename(name)
     try:
         await _with_auth_retry(
             lambda base, token: client.download_usage_markdown(
@@ -428,7 +432,6 @@ def _usage_row_fields(row: Dict[str, Any]) -> Dict[str, Any]:
         "file_name": row.get("file_name"),
         "page_count": row.get("page_count"),
         "credits_deducted": row.get("credits_deducted"),
-        "engine_used": row.get("engine_used"),
         "created_at": row.get("created_at"),
         "expires_at": row.get("expires_at"),
     }
@@ -508,42 +511,89 @@ async def _durable_wait_by_log_id(
 
 
 @mcp.tool()
-async def login(timeout_sec: int = 300) -> str:
-    """Open the browser Google login page and save tokens for this machine.
+async def login(timeout_sec: int = 300, wait_sec: int = 45) -> str:
+    """Log this machine in to PromptReady via the browser Google sign-in.
 
-    Starts a local callback on http://127.0.0.1:18765/callback, opens PromptReady
-    Google OAuth, stores credentials under ~/.config/promptready/credentials.json
-    (mode 600), and applies them to this process.
+    Requires a one-time login setup for this machine: it starts a local
+    callback listener, opens PromptReady Google OAuth, and stores
+    credentials under ~/.config/promptready/credentials.json (mode 600).
 
-    Users should run this once (or use CLI: promptready-mcp-login) instead of
-    pasting tokens manually. After sign-in the browser returns to the local
-    callback URL; no Supabase configuration is required.
+    While a sign-in is in flight the result carries pending=true with
+    auth_url, callback_port and expires_in_sec: show auth_url to the user,
+    have them open it in a browser and sign in, then call login again to
+    confirm completion.
     """
-    try:
-        # Browser + local HTTP server is blocking; run in a worker thread.
-        from .login_flow import login_with_browser
-        from .token_store import default_credentials_path
+    from . import login_flow
+    from .token_store import default_credentials_path, load_credentials
 
+    timeout = float(max(1, int(timeout_sec)))
+    wait = max(0, int(wait_sec))
+    try:
+        # Bind + auth-URL fetch + event wait all block: run in a worker
+        # thread so the event loop stays free for other tool calls.
         settings = load_settings()
-        creds = await asyncio.to_thread(
-            login_with_browser,
-            base_url=settings.base_url,
-            timeout_sec=float(timeout_sec),
+        state = await asyncio.to_thread(
+            login_flow.login_step,
+            settings.base_url,
+            timeout_sec=timeout,
+            wait_sec=wait,
             open_browser=True,
         )
+    except Exception as e:
+        return _err(str(e), hint=_login_hint())
+
+    kind = state.get("state")
+    if kind == "ok":
+        creds = state["creds"]
         return _ok(
             email=creds.email,
             credentials_path=str(default_credentials_path()),
             message="Login successful. Tokens saved for MCP tools.",
         )
-    except Exception as e:
+    if kind == "error":
+        return _err(str(state.get("message")), hint=_login_hint())
+    if kind == "timeout":
         return _err(
-            str(e),
-            hint=(
-                "If the browser flow keeps failing, log in from a terminal "
-                "instead: promptready-mcp-login --email you@x.com"
-            ),
+            f"Login timed out after {timeout:.0f}s. If you complete the "
+            "sign-in in the browser afterwards, tokens can be exposed in "
+            "the browser address bar — invalidate that session "
+            "(see SECURITY.md).",
+            hint=_login_hint(),
         )
+    session = state.get("session")
+    if session is None:
+        # Two calls waiting on the same session: whichever consumes the
+        # outcome first leaves the other with no session at all. Answer
+        # with the actual sign-in state instead of a misleading pending.
+        if load_settings().access_token:
+            try:
+                creds = load_credentials()
+            except Exception:
+                creds = None
+            extra = (
+                {"email": creds.email} if creds and creds.email else {}
+            )
+            return _ok(
+                credentials_path=str(default_credentials_path()),
+                message="Already signed in.",
+                **extra,
+            )
+        return _err(
+            "No sign-in is in progress. Call login again to start one.",
+            hint=_login_hint(),
+        )
+    return _err(
+        "Sign-in not finished yet.",
+        pending=True,
+        auth_url=session.auth_url,
+        browser_opened=session.browser_opened,
+        callback_port=session.port,
+        expires_in_sec=session.remaining(),
+        hint=(
+            "Show auth_url to the user and ask them to open it in a browser "
+            "and sign in, then call login again to confirm."
+        ),
+    )
 
 
 @mcp.tool()
@@ -561,8 +611,8 @@ async def logout() -> str:
 async def get_credits() -> str:
     """Get the calling user's PromptReady credit balance.
 
+    Requires a one-time login (call the `login` tool first), or an env token.
     Returns JSON: ok + credit_balance + email, or ok:false + error.
-    Requires prior login (promptready-mcp-login / login tool) or env token.
     """
     try:
         data, _ = await _with_auth_retry(
@@ -584,58 +634,44 @@ async def get_convert_settings() -> str:
     """
     from .user_settings import default_settings_path, load_convert_settings
 
-    s = load_convert_settings()
-    return _ok(settings=s, path=str(default_settings_path()))
+    notices = {}
+    s = load_convert_settings(notices=notices)
+    return _ok(settings=s, path=str(default_settings_path()), **notices)
 
 
 @mcp.tool()
 async def set_convert_settings(
-    engine: Optional[str] = None,
     include_tables: Optional[bool] = None,
     include_images: Optional[bool] = None,
     remove_references: Optional[bool] = None,
 ) -> str:
     """Update saved convert defaults (persists for future convert_pdf calls).
 
-    Only pass fields you want to change. Example: set engine to paddle once,
-    then every convert uses that until changed again.
+    PromptReady OCR costs 1 credit per page. Pass only fields to change.
 
     Args:
-        engine: paddle (PaddleOCR-VL-1.6) | deepseek_ocr (DeepSeek-OCR) | glm_ocr (GLM-OCR)
-        include_tables: keep markdown tables
-        include_images: include image/visual extraction (heavier)
+        include_tables: keep Markdown tables
+        include_images: include chart content in Markdown (charts only)
         remove_references: strip references section when supported
     """
-    from .user_settings import (
-        ALLOWED_ENGINES,
-        default_settings_path,
-        save_convert_settings,
-    )
+    from .user_settings import default_settings_path, save_convert_settings
 
     updates: Dict[str, Any] = {}
-    if engine is not None:
-        # 별칭(`deepseek`, 은퇴한 `paddle` 등)은 받아주고, 아예 모르는 이름만 거부한다.
-        e = resolve_engine_alias(engine)
-        if e is None or e not in ALLOWED_ENGINES:
-            return _err(
-                f"invalid engine {engine!r}",
-                allowed=sorted(ALLOWED_ENGINES),
-            )
-        updates["engine"] = e
     if include_tables is not None:
         updates["include_tables"] = include_tables
     if include_images is not None:
         updates["include_images"] = include_images
-        updates["include_visuals"] = include_images
     if remove_references is not None:
         updates["remove_references"] = remove_references
 
     if not updates:
-        return _err("no settings provided; pass engine and/or include_* fields")
+        return _err("no settings provided; pass include_tables, include_images or remove_references")
 
-    saved = save_convert_settings(updates)
+    notices = {}
+    saved = save_convert_settings(updates, notices=notices)
     return _ok(
         settings=saved,
+        **notices,
         path=str(default_settings_path()),
         message="Saved. Future convert_pdf calls will use these defaults.",
     )
@@ -650,8 +686,10 @@ async def convert_pdf(
 ) -> str:
     """Upload a local PDF/CSV and queue conversion (same credits as the web app).
 
-    Uses **saved user settings** (get_convert_settings / set_convert_settings),
-    not per-call engine flags. Factory default: paddle, tables on, images off.
+    Requires a one-time login (call the `login` tool first). Uses **saved
+    user settings** (get_convert_settings / set_convert_settings).
+    PromptReady OCR costs 1 credit per PDF page. Output is text Markdown.
+    Defaults include tables and omit charts.
 
     Args:
         path: Absolute or home-relative path to a .pdf or .csv file.
@@ -666,7 +704,8 @@ async def convert_pdf(
     """
     from .user_settings import load_convert_settings, settings_to_api_params
 
-    preset = load_convert_settings()
+    notices = {}
+    preset = load_convert_settings(notices=notices)
     api_params = settings_to_api_params(preset)
     try:
         def _convert(base: str, token: str):
@@ -674,24 +713,24 @@ async def convert_pdf(
 
         data, _ = await _with_auth_retry(_convert)
     except PromptReadyAPIError as e:
-        return _err(e.message, status_code=e.status_code, body=e.body)
+        return _err(e.message, status_code=e.status_code, body=e.body, **notices)
     except Exception as e:
-        return _err(f"convert error: {e}")
+        return _err(f"convert error: {e}", **notices)
+
+    if data.get("notice") is not None:
+        notices["notice"] = data["notice"]
 
     # CSV may return markdown inline immediately.
     if data.get("markdown") and not data.get("options", {}).get("async"):
         out = Path(output_dir).expanduser()
         out.mkdir(parents=True, exist_ok=True)
-        engine_used = data.get("engine_used") or preset.get("engine")
-        dest = out / build_markdown_download_filename(
-            data.get("filename") or Path(path).name, engine_used
-        )
+        dest = out / build_markdown_download_filename(data.get("filename") or Path(path).name)
         dest.write_text(data["markdown"], encoding="utf-8")
         return _ok(
             mode="inline",
+            **notices,
             filename=data.get("filename"),
             page_count=data.get("page_count"),
-            engine_used=engine_used,
             settings=preset,
             markdown_path=str(dest.resolve()),
             message=data.get("message"),
@@ -701,13 +740,13 @@ async def convert_pdf(
     log_id = (data.get("options") or {}).get("log_id")
     result: Dict[str, Any] = {
         "mode": "async",
+        **notices,
         "filename": data.get("filename"),
         "page_count": data.get("page_count"),
-        "engine_used": data.get("engine_used") or preset.get("engine"),
         "settings": preset,
         "job_id": job_id,
         "message": data.get("message"),
-        "credits_note": "Credits were deducted by the server on queue (same as web).",
+        "credits_note": "PromptReady OCR costs 1 credit per page, deducted when queued.",
     }
     if log_id:
         # Durable handle (0.4.0): the DB row id. Keep it — it finds the
@@ -797,6 +836,8 @@ async def convert_pdf(
 async def get_status(log_id: str = "") -> str:
     """Get conversion status — durable by log_id, session memory otherwise.
 
+    Requires a one-time login (call the `login` tool first).
+
     With log_id (the UUID from convert_pdf's response): reads the
     DB-backed usage row (GET /users/usage) — survives backend restarts,
     redeploys and back-to-back converts. Status is the DB value
@@ -866,9 +907,11 @@ async def get_status(log_id: str = "") -> str:
 async def list_conversions(limit: int = 10) -> str:
     """List this account's recent conversions (DB-backed, restart-proof).
 
+    Requires a one-time login (call the `login` tool first).
+
     Each entry: log_id, file_name, page_count, credits, status
     (pending/completed/failed/cancelled), created_at, expires_at,
-    engine_used, and downloadable (completed ∧ result retained — false
+    and downloadable (completed ∧ result retained — false
     once the 3-hour window passed). Use a log_id with wait_and_download
     to fetch any downloadable result, even after a server restart.
     """
@@ -897,7 +940,6 @@ async def list_conversions(limit: int = 10) -> str:
             "status": row.get("status"),
             "created_at": row.get("created_at"),
             "expires_at": row.get("expires_at"),
-            "engine_used": row.get("engine_used"),
             "downloadable": _usage_row_downloadable(row),
         }
         for row in rows
@@ -918,6 +960,8 @@ async def wait_and_download(
     log_id: str = "",
 ) -> str:
     """Wait for a conversion to finish, then save its markdown.
+
+    Requires a one-time login (call the `login` tool first).
 
     Durable path (0.4.0): pass log_id (UUID from convert_pdf's response
     or list_conversions) — status comes from the DB usage row and the
@@ -1128,13 +1172,7 @@ async def _save_result_markdown(
     out_dir.mkdir(parents=True, exist_ok=True)
     name = status.get("filename") or Path(source_path).name or "output.pdf"
     result = status.get("result") or {}
-    engine_used = (
-        status.get("engine_used")
-        or result.get("engine_used")
-        or status.get("engine")
-        or (result.get("options") or {}).get("engine")
-    )
-    dest = out_dir / build_markdown_download_filename(name, engine_used)
+    dest = out_dir / build_markdown_download_filename(name)
 
     # Prefer inline markdown if ever present
     if status.get("markdown"):

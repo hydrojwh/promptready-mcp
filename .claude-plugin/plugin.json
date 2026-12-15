@@ -1,8 +1,8 @@
 {
   "name": "promptready",
   "displayName": "PromptReady",
-  "version": "0.4.0",
-  "description": "Convert PDF/CSV to Markdown with AI-powered OCR via the PromptReady cloud API. Same account and credits as the web app.",
+  "version": "0.5.1",
+  "description": "Convert PDF/CSV to Markdown with PromptReady OCR (1 credit per PDF page). Same account and credits as the web app.",
   "author": {
     "name": "PromptReady",
     "url": "https://promptready.space"
@@ -14,7 +14,7 @@
   "mcpServers": {
     "promptready": {
       "command": "uvx",
-      "args": ["promptready-mcp==0.4.0"]
+      "args": ["promptready-mcp==0.5.1"]
     }
   }
 }

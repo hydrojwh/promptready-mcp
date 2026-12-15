@@ -50,14 +50,18 @@ def login() -> str:
     """Log in to PromptReady (opens the browser Google sign-in page)."""
     return """Log the user into PromptReady.
 
-Call the `login` tool now. It opens the browser Google sign-in page and
-saves the credentials on this machine — tokens never enter the
-conversation. When it returns, report the signed-in email.
+Call the `login` tool now. It starts the browser Google sign-in and saves
+the credentials on this machine — tokens never enter the conversation.
+When it returns, report the signed-in email. If the result contains an
+`auth_url` (pending), show that URL to the user and ask them to open it
+in a browser and sign in, then call `login` again to confirm completion.
 
 If the user arrived here after a "Session expired: token refresh
 failed" message, this login is the fix: once it succeeds, retry the
 action that failed. If the browser flow itself keeps failing, suggest
-the terminal fallback: `promptready-mcp-login --email you@x.com`.
+the terminal fallback: `uvx --from promptready-mcp promptready-mcp-login`
+(uvx/plugin installs) or `promptready-mcp-login --email you@x.com`
+(pip installs).
 """
 
 
@@ -145,11 +149,12 @@ def settings() -> str:
     return """Show the user's saved PromptReady convert defaults.
 
 Call the `get_convert_settings` tool and show the current defaults
-(engine, tables, images) as a short list.
+(tables, charts, reference removal) as a short list.
+PromptReady OCR costs 1 credit per PDF page.
 
 Only if the user also asked to change a default, call
-`set_convert_settings` with exactly the fields to change (engine:
-paddle | deepseek_ocr | glm_ocr). Otherwise stop after showing — do
+`set_convert_settings` with only the requested fields: include_tables,
+include_images (charts only), remove_references. Otherwise do
 not change anything on your own.
 """
 

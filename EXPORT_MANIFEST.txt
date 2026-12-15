@@ -1,4 +1,4 @@
-export_utc=2026-10-04T143349Z
+export_utc=2026-12-15T012328Z
 source=PromptReady/mcp
 excluded=docs/history,.venv,*.egg-info,STATUS.md,OPEN_SOURCE_*,PUSH_LOG,PRE_PUSH,internal
 files:

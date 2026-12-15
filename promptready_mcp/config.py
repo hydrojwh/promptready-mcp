@@ -2,7 +2,9 @@
 
 Priority:
   1. PROMPTREADY_* environment variables (MCP host / shell)
-  2. ~/.config/promptready/credentials.json (from `promptready-mcp-login`)
+  2. ~/.config/promptready/credentials.json (written by promptready-mcp-login:
+     uvx --from promptready-mcp promptready-mcp-login for uvx/plugin
+     installs, or the pip-installed promptready-mcp-login command)
 """
 from __future__ import annotations
 

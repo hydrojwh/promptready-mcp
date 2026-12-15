@@ -23,8 +23,10 @@ agents (Grok, Claude Code, Cursor, and other MCP hosts).
   restart, a redeploy, or a second back-to-back convert can no longer
   orphan a finished job (results are kept 3 hours)
 - Slash commands for humans: `/promptready:convert` and five more (below)
-- Saved convert defaults (engine, tables, images) — not on every call
-- Factory default: **PaddleOCR-VL**, tables on, images off
+- Saved defaults for tables, charts and reference removal
+- **PromptReady OCR** costs 1 credit per PDF page and returns text Markdown.
+  Tables and reference removal are on by default. Charts are off by default.
+  Use `include_images` for charts only. Previous OCR selections are ignored.
 
 ## Install
 
@@ -37,13 +39,13 @@ Once listed in the [Claude Code plugin directory](https://claude.ai/directory):
 
 ### As a standalone MCP server
 ```bash
-pip install promptready-mcp
+pip install promptready-mcp==0.5.1
 ```
 
 Or run it without installing:
 
 ```bash
-uvx promptready-mcp
+uvx promptready-mcp==0.5.1
 ```
 
 <details>
@@ -67,7 +69,7 @@ promptready-mcp-login
 If you installed with `uvx`, the login command lives in the same package:
 
 ```bash
-uvx --from promptready-mcp promptready-mcp-login
+uvx --from promptready-mcp==0.5.1 promptready-mcp-login
 ```
 
 Either opens Google OAuth and saves credentials to
@@ -75,8 +77,14 @@ Either opens Google OAuth and saves credentials to
 home directory, so it survives `uvx` cache resets. You can also log in from inside
 an MCP host by calling the `login` tool.
 
-After you sign in, the browser returns to `http://127.0.0.1:18765/callback` — a
-local page started by the login command. No Supabase configuration is needed.
+Inside an MCP host, `login` returns `pending` with an `auth_url` when it cannot
+finish right away (for example, no browser window opened): show that URL, let the
+user open it and sign in, then call `login` again to confirm. The callback listener
+binds `127.0.0.1` on port 18765, or the next free port up to 18774 when that one
+is busy — the sign-in provider accepts any loopback port.
+
+After you sign in, the browser returns to the local callback page started by the
+login command. No Supabase configuration is needed.
 
 <details>
 <summary>Email login fallback</summary>
@@ -184,7 +192,7 @@ Two reliable fixes:
 
 ```json
 { "mcpServers": { "promptready": {
-  "command": "uvx", "args": ["promptready-mcp"] } } }
+  "command": "uvx", "args": ["promptready-mcp==0.5.1"] } } }
 ```
 
 or point at the absolute path of the script:
@@ -204,7 +212,7 @@ or point at the absolute path of the script:
 | `wait_and_download` | Wait + save `.md`, by `log_id` or session |
 | `list_conversions` | Recent conversions with `log_id`, status, downloadable |
 
-Downloaded names follow the web app: `{name}_PaddleOCR-VL.md` (engine label).
+PDF downloads use `{name}_ocr.md` and CSV downloads use `{name}_converted.md`.
 
 Credits are deducted by the server when a job is queued, exactly as on the web
 app. `convert_pdf(wait=True)` can run for a long time, so give the host a high
@@ -218,7 +226,7 @@ converts:
 
 ```text
 convert_pdf(path="report.pdf")            → {"log_id": "…uuid…", …}
-wait_and_download(log_id="…uuid…")        → saves report_PaddleOCR-VL-1.6.md
+wait_and_download(log_id="…uuid…")        → saves report_ocr.md
 list_conversions(limit=10)                → past conversions + their log_ids
 ```
 

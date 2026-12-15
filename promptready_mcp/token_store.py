@@ -48,10 +48,16 @@ def load_credentials(path: Optional[Path] = None) -> Optional[Credentials]:
     except (OSError, json.JSONDecodeError):
         # One token-free stderr line so "why did my login disappear" is
         # answerable; the path is safe to show, file contents are not.
+        # Both CLI forms are named (same wording as login_flow._CLI_LOGIN_
+        # COMMANDS / server._login_hint) — duplicated as a literal because
+        # importing login_flow here would be circular (it imports this
+        # module) and config.load_settings calls into this module too.
         print(
             f"promptready-mcp: credentials file at {p} is unreadable or "
             "corrupt; acting as not logged in. Remove the file and log in "
-            "again (login tool or promptready-mcp-login) if this recurs.",
+            "again (login tool, or in a terminal: uvx --from promptready-mcp "
+            "promptready-mcp-login for uvx/plugin installs, or "
+            "promptready-mcp-login for pip installs) if this recurs.",
             file=sys.stderr,
             flush=True,
         )
